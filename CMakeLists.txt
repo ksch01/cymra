@@ -8,3 +8,7 @@ file(GLOB_RECURSE SOURCES CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/src/*.c")
 add_executable(cymra ${SOURCES})
 
 target_include_directories(cymra PRIVATE ${CMAKE_SOURCE_DIR}/src PUBLIC ${CMAKE_SOURCE_DIR}/include)
+
+if(WIN32)
+    target_link_libraries(cymra PRIVATE ws2_32)
+endif()
