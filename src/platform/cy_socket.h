@@ -129,6 +129,7 @@ static CySocketError cySocketGetError() {
     #include <netinet/in.h>
     #include <arpa/inet.h>
     #include <unistd.h>
+    #include <errno.h>
 
     typedef int CySocket;
 
@@ -144,7 +145,7 @@ static CySocketError cySocketGetError() {
 
     static void cySocketClose(const CySocket s) {
         if (s != INVALID_SOCKET) close(s);
-    }#include <errno.h>
+    }
 
     static inline CySocketError cySocketGetError() {
         int error = errno;

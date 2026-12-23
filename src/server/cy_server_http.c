@@ -21,11 +21,13 @@ CyResult cyCreateHttpServer(CyHttpServer *server, const size_t clientCapacity) {
 
     if (server->socket == INVALID_SOCK) {
         free(server->clients);
+        server->clients = nullptr;
         return CY_RESULT_ERROR_SOCKET;
     }
 
     if (cySocketSetNonBlocking(server->socket, 1) != 0) {
         free(server->clients);
+        server->clients = nullptr;
         cySocketClose(server->socket);
         return CY_RESULT_ERROR_SOCKET;
     }
@@ -38,12 +40,14 @@ CyResult cyCreateHttpServer(CyHttpServer *server, const size_t clientCapacity) {
 
     if (bind(server->socket, (const struct sockaddr*)&addr, sizeof(struct sockaddr_in)) == SOCKET_ERROR) {
         free(server->clients);
+        server->clients = nullptr;
         cySocketClose(server->socket);
         return CY_RESULT_ERROR_SOCKET;
     }
 
     if (listen(server->socket, SOMAXCONN) == SOCKET_ERROR) {
         free(server->clients);
+        server->clients = nullptr;
         cySocketClose(server->socket);
         return CY_RESULT_ERROR_SOCKET;
     }
@@ -102,7 +106,7 @@ static void cyDisconnectClient(CyHttpServer* server, CyHttpClient* client) {
     if (client->status == CY_HTTP_CLIENT_STATUS_UNUSED)
         return;
 
-    printf("Disconnecting client: socket: %llu\n", client->socket);
+    printf("Disconnecting client: socket: %llu\n\n", client->socket);
 
     cySocketClose(client->socket);
 
@@ -128,7 +132,7 @@ static size_t cyGetHttpHeaderSize(const char* buffer, const size_t limit) {
             buffer[i + 1] == '\n' &&
             buffer[i + 2] == '\r' &&
             buffer[i + 3] == '\n'
-        ) return i + 3;
+        ) return i + 4;
     }
 
     if (headerLimit == CY_HTTP_MAX_REQUEST_HEADER_SIZE - 3) return SIZE_MAX;
@@ -264,7 +268,7 @@ static CyHttpRequestMethod cyParseHttpHeaderMethod(char** buffer, const char* en
                 cyNext(buffer, end) == 'C' &&
                 cyNext(buffer, end) == 'T' &&
                 cySpace(buffer, end)
-            ) return CY_HTTP_REQUEST_METHOD_HEAD;
+            ) return CY_HTTP_REQUEST_METHOD_CONNECT;
             return CY_HTTP_REQUEST_METHOD_INVALID;
 #endif
 
@@ -465,7 +469,7 @@ static CyResult cyReceiveClientData(CyHttpServer* server, CyHttpRequest** reques
             case CY_HTTP_CLIENT_STATUS_CONNECTED:
                 break;
             case CY_HTTP_CLIENT_STATUS_READY:
-                if (request != nullptr) request = &client->request;
+                if (request == nullptr) request = &client->request;
             default:
                 continue;
         }
