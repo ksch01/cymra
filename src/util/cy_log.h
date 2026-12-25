@@ -13,17 +13,33 @@
 #define LOG_E(...)
 #define LOG_N
 #else
+
 typedef enum CyLogLevel {
-    ZETA_LOG_LVL_DBG = 0,
-    ZETA_LOG_LVL_WRN = 1,
-    ZETA_LOG_LVL_ERR = 2,
+#if CY_LOG_LVL >= 2
+    CY_LOG_LVL_DBG = 0,
+#elif CY_LOG_LVL >= 1
+    CY_LOG_LVL_WRN = 1,
+#else
+    CY_LOG_LVL_ERR = 2,
+#endif
 } CyLogLevel;
 
+#if CY_LOG_LVL >= 2
 #define LOG_D(...) zetaLog(ZETA_LOG_LVL_DBG, stdout, __FILE__, __LINE__, __VA_ARGS__)
+#else
+#define LOG_D(...)
+#endif
+
+#if CY_LOG_LVL >= 1
 #define LOG_W(...) zetaLog(ZETA_LOG_LVL_WRN, stdout, __FILE__, __LINE__, __VA_ARGS__)
+#else
+#define LOG_W(...)
+#endif
+
 #define LOG_E(...) zetaLog(ZETA_LOG_LVL_ERR, stderr, __FILE__, __LINE__, __VA_ARGS__)
 #define LOG_N zetaLogN(stdout)
 
-void zetaLog(CyLogLevel logLevel, FILE* fd, char* file, int line, char* format, ...);
-void zetaLogN(FILE* fd);
+void cyLog(CyLogLevel logLevel, FILE* fd, char* file, int line, char* format, ...);
+void cyLogN(FILE* fd);
+
 #endif
