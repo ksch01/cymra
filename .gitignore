@@ -1,6 +1,6 @@
 # CLion project files
 /.idea
-/cmake-build-*
+/builds
 
 /rsc
 /config

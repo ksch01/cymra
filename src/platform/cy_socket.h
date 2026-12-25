@@ -68,7 +68,7 @@ typedef enum CySocketError {
     }
 
     static void cySocketClose(const CySocket s) {
-        if (s != INVALID_SOCKET) closesocket(s);
+        if (s != INVALID_SOCK) closesocket(s);
     }
 
 static CySocketError cySocketGetError() {
@@ -128,12 +128,15 @@ static CySocketError cySocketGetError() {
     #include <sys/socket.h>
     #include <netinet/in.h>
     #include <arpa/inet.h>
+    #include <fcntl.h>
     #include <unistd.h>
     #include <errno.h>
+    #include <string.h>
 
     typedef int CySocket;
 
     constexpr CySocket INVALID_SOCK = -1;
+    constexpr int SOCKET_ERROR = -1;
 
     static int cySocketInit() {
         return 0;
@@ -144,7 +147,7 @@ static CySocketError cySocketGetError() {
     }
 
     static void cySocketClose(const CySocket s) {
-        if (s != INVALID_SOCKET) close(s);
+        if (s != INVALID_SOCK) close(s);
     }
 
     static inline CySocketError cySocketGetError() {

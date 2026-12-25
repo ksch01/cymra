@@ -13,6 +13,8 @@
     #include "config.h"
 #endif
 
+#include <stdint.h>
+#include <stdlib.h>
 #include "platform/cy_socket.h"
 #include "util/cy_result.h"
 
@@ -333,7 +335,7 @@ typedef struct CyHttpResponse {
 CyResult cyCreateHttpServer(CyHttpServer* server, size_t clientCapacity);
 static void cyDestroyHttpServer(const CyHttpServer* server) {
     free(server->clients);
-    if (server->socket != INVALID_SOCKET) cySocketClose(server->socket);
+    cySocketClose(server->socket);
 }
 
 CyResult cyGetHttpRequest(CyHttpServer* server, CyHttpRequest** request);
