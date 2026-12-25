@@ -8,6 +8,8 @@
 
 #include "server/cy_server_http.h"
 
+#include "util/cy_log.h"
+
 #define CY_CONTAINER_OF(ptr, type, member) ((type*)((char*)(ptr) - offsetof(type, member)))
 
 CyResult cyCreateHttpServer(CyHttpServer *server, const size_t clientCapacity) {
@@ -53,7 +55,7 @@ CyResult cyCreateHttpServer(CyHttpServer *server, const size_t clientCapacity) {
         return CY_RESULT_ERROR_SOCKET;
     }
 
-    printf("HTTP Server: http://localhost:%d\n\n", server->port);
+    LOG_D("Started HTTP Server: http://localhost:%d", server->port);
 
     return CY_RESULT_OK;
 }
@@ -95,7 +97,8 @@ static CyResult cyAcceptClients(CyHttpServer* server) {
         client->socket = socket;
         client->status = CY_HTTP_CLIENT_STATUS_CONNECTED;
         server->clientCount++;
-        printf("Accepted client: slot: %llu socket: %llu\n\n", clientIndex, socket);
+
+        LOG_D("Accepted client: slot: %llu socket: %llu", clientIndex, socket);
 
         if (server->clientCount == server->clientCapacity) break;
     }
@@ -107,7 +110,7 @@ static void cyDisconnectClient(CyHttpServer* server, CyHttpClient* client) {
     if (client->status == CY_HTTP_CLIENT_STATUS_UNUSED)
         return;
 
-    printf("Disconnecting client: socket: %llu\n\n", client->socket);
+    LOG_D("Disconnecting client: socket: %llu", client->socket);
 
     cySocketClose(client->socket);
 
@@ -508,12 +511,11 @@ static CyResult cyReceiveClientData(CyHttpServer* server, CyHttpRequest** reques
                 continue;
             }
 
-            printf("Request:\n");
-            printf("\tMethod: %s\n", CY_HTTP_REQUEST_METHOD_STR[client->request.method]);
-            printf("\tProtoc: %s\n", CY_HTTP_PROTOCOL_STR[client->request.protocol]);
-            printf("\tHeader (%llu)\n", client->request.headerCount);
-            printf("\tContent Length: %llu\n", client->request.contentLength);
-            printf("\n");
+            LOG_D("Request:");
+            LOG_D("\tMethod: %s", CY_HTTP_REQUEST_METHOD_STR[client->request.method]);
+            LOG_D("\tProtoc: %s", CY_HTTP_PROTOCOL_STR[client->request.protocol]);
+            LOG_D("\tHeader (%llu)", client->request.headerCount);
+            LOG_D("\tContent Length: %llu", client->request.contentLength);
 
             if (received - headerSize >= client->request.contentLength) {
                 if (cyPrepareRequest(client)) {

@@ -5,13 +5,14 @@
 
 #include <stdio.h>
 
+#include "util/cy_log.h"
 #include "server/cy_server.h"
 #include "server/cy_server_http.h"
 #include "platform/cy_socket.h"
 
 #define CYMRA_FAIL_M(_result, _format, _args...) {\
     result = _result;\
-    fprintf(stderr, _format, ##_args);\
+    LOG_E(_format, ##_args);\
     goto cleanup;\
 }
 
@@ -61,6 +62,6 @@ int main() {
 
     cleanup:
     cyDestroyHttpServer(&server);
-    if (cySocketCleanup() != 0) printf("Cymra socket cleanup failed.\n");
+    if (cySocketCleanup() != 0) LOG_W("Cymra socket cleanup failed.\n");
     return result;
 }
