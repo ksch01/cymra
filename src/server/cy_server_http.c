@@ -110,7 +110,7 @@ static void cyDisconnectClient(CyHttpServer* server, CyHttpClient* client) {
     if (client->status == CY_HTTP_CLIENT_STATUS_UNUSED)
         return;
 
-    LOG_D("Disconnecting client: socket: %llu", client->socket);
+    LOG_D("Client disconnected: socket=%d received=%zu", client->socket, client->received);
 
     cySocketClose(client->socket);
 
@@ -373,7 +373,7 @@ static size_t cyParseUInt(const char* s, const char* end) {
 
         const size_t digit = (size_t)(*s - '0');
 
-        if (value > (SIZE_MAX - digit) / 10) return SIZE_MAX;
+        if (value > (CY_HTTP_MAX_REQUEST_BODY_SIZE - digit) / 10) return SIZE_MAX;
 
         value = value * 10 + digit;
         s++;
@@ -517,15 +517,15 @@ static CyResult cyReceiveClientData(CyHttpServer* server, CyHttpRequest** reques
             LOG_D("\tHeader (%llu)", client->request.headerCount);
             LOG_D("\tContent Length: %llu", client->request.contentLength);
 
-            if (received - headerSize >= client->request.contentLength) {
+            if (client->received - headerSize >= client->request.contentLength) {
                 if (cyPrepareRequest(client)) {
                     client->status = CY_HTTP_CLIENT_STATUS_READY;
                     if (request == nullptr) request = &client->request;
-                    continue;
                 } else {
                     cyDisconnectClient(server, client);
                 }
-            } else continue;
+            }
+            continue;
         }
 
         if (received == 0) {
