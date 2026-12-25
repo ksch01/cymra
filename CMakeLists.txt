@@ -12,3 +12,7 @@ target_include_directories(cymra PRIVATE ${CMAKE_SOURCE_DIR}/src PUBLIC ${CMAKE_
 if(WIN32)
     target_link_libraries(cymra PRIVATE ws2_32)
 endif()
+
+if(CMAKE_BUILD_TYPE STREQUAL "Debug")
+    add_compile_definitions(CYMRA_BUILD_DEBUG)
+endif()

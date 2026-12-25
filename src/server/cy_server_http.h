@@ -5,17 +5,10 @@
 
 #pragma once
 
-#ifdef __has_include
-    #if __has_include("config.h")
-        #include "config.h"
-    #endif
-#else
-    #include "config.h"
-#endif
-
 #include <stdint.h>
 #include <stdlib.h>
 #include "platform/cy_socket.h"
+#include "util/cy_config.h"
 #include "util/cy_result.h"
 
 constexpr unsigned short CY_SERVER_PORT_HTTP = 80;
