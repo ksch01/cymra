@@ -9,8 +9,17 @@
 #include "server/cy_server_http.h"
 
 #include "util/cy_log.h"
+#include "util/cy_time.h"
 
 #define CY_CONTAINER_OF(ptr, type, member) ((type*)((char*)(ptr) - offsetof(type, member)))
+
+#ifndef CY_HTTP_HEADER_TIMEOUT_MS
+#define CY_HTTP_HEADER_TIMEOUT_MS  5000
+#endif
+
+#ifndef CY_HTTP_REQUEST_TIMEOUT_MS
+#define CY_HTTP_REQUEST_TIMEOUT_MS 30000
+#endif
 
 CyResult cyCreateHttpServer(CyHttpServer *server, const size_t clientCapacity) {
     if (clientCapacity > CY_HTTP_MAX_SERVER_CLIENT_CAPACITY) return 1;
@@ -96,6 +105,7 @@ static CyResult cyAcceptClients(CyHttpServer* server) {
         CyHttpClient* client = &server->clients[clientIndex];
         client->socket = socket;
         client->status = CY_HTTP_CLIENT_STATUS_CONNECTED;
+        client->timestamp = cyGetMonotonicTimeMs();
         server->clientCount++;
 
         LOG_D("Accepted client: slot: %llu socket: %llu", clientIndex, socket);
@@ -154,18 +164,12 @@ static bool cySpace(char** buffer, const char* end) {
     return *(*buffer)++ == ' ';
 }
 
-static bool cyWhite(char** buffer, const char* end) {
-    if (*buffer >= end) return false;
-
-    const bool value = **buffer == ' ' || **buffer == '\t';
-    (*buffer)++;
-    return value;
-}
 static bool cyWhiteD (char** buffer) {
     const bool value = **buffer == ' ' || **buffer == '\t';
     (*buffer)++;
     return value;
 }
+
 static bool cyWhiteR (char** buffer) {
     const bool value = **buffer == ' ' || **buffer == '\t';
     (*buffer)--;
@@ -464,6 +468,8 @@ static bool cyPrepareRequest(CyHttpClient* client) {
 static CyResult cyReceiveClientData(CyHttpServer* server, CyHttpRequest** requestHeader) {
     if (server->clientCount == 0) return CY_RESULT_OK;
 
+    const uint64_t now = cyGetMonotonicTimeMs();
+
     CyHttpRequest* request = nullptr;
 
     for (size_t i = 0; i < server->clientCapacity; i++) {
@@ -476,6 +482,12 @@ static CyResult cyReceiveClientData(CyHttpServer* server, CyHttpRequest** reques
                 if (request == nullptr) request = &client->request;
             default:
                 continue;
+        }
+
+        if (now - client->timestamp >= CY_HTTP_REQUEST_TIMEOUT_MS) {
+            LOG_D("Request timeout: socket=%u received=%zu", client->socket, client->received);
+            cyDisconnectClient(server, client);
+            continue;
         }
 
         const size_t available = CY_HTTP_BUFFER_SIZE - 1 - client->received;

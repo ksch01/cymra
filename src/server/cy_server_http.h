@@ -292,11 +292,10 @@ typedef enum CyHttpClientStatus {
 
 typedef struct CyHttpClient {
     CySocket socket;
-
-    char buffer[CY_HTTP_BUFFER_SIZE];
     size_t received;
-
     CyHttpClientStatus status;
+    uint64_t timestamp;
+    char buffer[CY_HTTP_BUFFER_SIZE];
     CyHttpRequest request;
 } CyHttpClient;
 
