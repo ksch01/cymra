@@ -1,617 +1,592 @@
+
 /*
  * MIT License
  * Copyright (c) 2026 Kevin Schmidt
  * SPDX-License-Identifier: MIT
  */
 
-#include <stdio.h>
 #include <stddef.h>
+#include <stdint.h>
+#include <stdlib.h>
 
 #include "server/cy_http_server.h"
 
 #include "util/cy_log.h"
 #include "util/cy_time.h"
 
-#define CY_CONTAINER_OF(ptr, type, member) ((type*)((char*)(ptr) - offsetof(type, member)))
-
 #ifndef CY_HTTP_HEADER_TIMEOUT_MS
-#define CY_HTTP_HEADER_TIMEOUT_MS  5000
+#define CY_HTTP_HEADER_TIMEOUT_MS 5000
 #endif
 
 #ifndef CY_HTTP_REQUEST_TIMEOUT_MS
 #define CY_HTTP_REQUEST_TIMEOUT_MS 30000
 #endif
 
-CyResult cyCreateHttpServer(CyHttpServer *server, const size_t clientCapacity) {
-    if (clientCapacity > CY_HTTP_MAX_SERVER_CLIENT_CAPACITY) return 1;
-    server->clients = malloc(clientCapacity * sizeof(CyHttpClient));
-    if (server->clients == nullptr) return CY_RESULT_ERROR_ALLOC;
-    server->clientCapacity = clientCapacity;
+#define CY_HTTP_NO_FREE_CLIENT SIZE_MAX
 
-    if (server->port == 0) server->port = CY_SERVER_PORT_HTTP;
+typedef enum CyHttpSendResult {
+    CY_HTTP_SEND_ERROR = -1,
+    CY_HTTP_SEND_PENDING = 0,
+    CY_HTTP_SEND_COMPLETE = 1
+} CyHttpSendResult;
 
-    server->socket = socket(AF_INET, SOCK_STREAM, IPPROTO_IP);
 
-    if (server->socket == INVALID_SOCK) {
-        free(server->clients);
-        server->clients = nullptr;
-        return CY_RESULT_ERROR_SOCKET;
-    }
+/* -------------------------------------------------------------
+ * Client slot management
+ * ------------------------------------------------------------- */
 
-    if (cySocketSetNonBlocking(server->socket, 1) != 0) {
-        free(server->clients);
-        server->clients = nullptr;
-        cySocketClose(server->socket);
-        return CY_RESULT_ERROR_SOCKET;
-    }
-
-    const struct sockaddr_in addr = {
-        .sin_family = AF_INET,
-        .sin_port = htons(server->port),
-        .sin_addr.s_addr = INADDR_ANY
-    };
-
-    if (bind(server->socket, (const struct sockaddr*)&addr, sizeof(struct sockaddr_in)) == SOCKET_ERROR) {
-        free(server->clients);
-        server->clients = nullptr;
-        cySocketClose(server->socket);
-        return CY_RESULT_ERROR_SOCKET;
-    }
-
-    if (listen(server->socket, SOMAXCONN) == SOCKET_ERROR) {
-        free(server->clients);
-        server->clients = nullptr;
-        cySocketClose(server->socket);
-        return CY_RESULT_ERROR_SOCKET;
-    }
-
-    LOG_D("Started HTTP Server: http://localhost:%d", server->port);
-
-    return CY_RESULT_OK;
+static size_t cyHttpGetFreeClient(const CyHttpServer *server) {
+    return server->freeClientHead;
 }
 
-static size_t cyGetFreeClientIndex(const CyHttpServer *server) {
-    for (size_t i = 0; i < server->clientCapacity; i++) {
-        if (server->clients[i].status == CY_HTTP_CLIENT_STATUS_UNUSED) return i;
+static void cyHttpReleaseClientSlot(
+    CyHttpServer *server,
+    CyHttpClient *client
+) {
+    const size_t index = (size_t)(client - server->clients);
+
+    client->socket = INVALID_SOCK;
+    client->state = CY_HTTP_CLIENT_UNUSED;
+
+    client->received = 0;
+    client->responseLength = 0;
+    client->responseSent = 0;
+
+    client->nextFree = server->freeClientHead;
+    server->freeClientHead = index;
+
+    if (server->clientCount > 0) {
+        server->clientCount--;
     }
-    return SIZE_MAX;
 }
 
-static CyResult cyAcceptClients(CyHttpServer* server) {
-    for (unsigned int i = 0; i < CY_HTTP_MAX_ACCEPTS_PER_POLL; i++) {
-        const CySocket socket = accept(server->socket, nullptr, nullptr);
+static void cyHttpDisconnectClient(
+    CyHttpServer *server,
+    CyHttpClient *client
+) {
+    if (client->state == CY_HTTP_CLIENT_UNUSED) {
+        return;
+    }
+
+    LOG_D(
+        "HTTP client disconnected: received=%zu",
+        client->received
+    );
+
+    cySocketClose(client->socket);
+    cyHttpReleaseClientSlot(server, client);
+}
+
+
+/* -------------------------------------------------------------
+ * Accept
+ * ------------------------------------------------------------- */
+
+static CyResult cyHttpAcceptClients(CyHttpServer *server) {
+    for (
+        unsigned int i = 0;
+        i < CY_HTTP_MAX_ACCEPTS_PER_POLL;
+        ++i
+    ) {
+        if (cyHttpGetFreeClient(server) == CY_HTTP_NO_FREE_CLIENT) {
+            break;
+        }
+
+        const CySocket socket = accept(
+            server->socket,
+            nullptr,
+            nullptr
+        );
 
         if (socket == INVALID_SOCK) {
-            const CySocketError socketError = cySocketGetError();
+            const CySocketError error = cySocketGetError();
 
-            if (socketError == CY_SOCKET_ERROR_WOULDBLOCK) break;
+            if (error == CY_SOCKET_ERROR_WOULDBLOCK) {
+                break;
+            }
 
             if (
-                socketError == CY_SOCKET_ERROR_INTR ||
-                socketError == CY_SOCKET_ERROR_CONNABORTED ||
-                socketError == CY_SOCKET_ERROR_NETDOWN ||
-                socketError == CY_SOCKET_ERROR_NETUNREACH ||
-                socketError == CY_SOCKET_ERROR_HOSTUNREACH
-            ) continue;
+                error == CY_SOCKET_ERROR_INTR ||
+                error == CY_SOCKET_ERROR_CONNABORTED ||
+                error == CY_SOCKET_ERROR_NETDOWN ||
+                error == CY_SOCKET_ERROR_NETUNREACH ||
+                error == CY_SOCKET_ERROR_HOSTUNREACH
+            ) {
+                continue;
+            }
 
             return CY_RESULT_ERROR_SOCKET;
         }
 
-        if (cySocketSetNonBlocking(socket, 1) != 0) {
+        if (cySocketSetNonBlocking(socket, true) != 0) {
             cySocketClose(socket);
             continue;
         }
 
-        const size_t clientIndex = cyGetFreeClientIndex(server);
-        CyHttpClient* client = &server->clients[clientIndex];
+        const size_t index = server->freeClientHead;
+        CyHttpClient *client = &server->clients[index];
+
+        server->freeClientHead = client->nextFree;
+
         client->socket = socket;
-        client->status = CY_HTTP_CLIENT_STATUS_CONNECTED;
-        client->timestamp = cyGetMonotonicTimeMs();
+        client->state = CY_HTTP_CLIENT_READING;
+
+        client->connectedAt = cyGetMonotonicTimeMs();
+        client->lastActivity = client->connectedAt;
+
+        client->received = 0;
+        client->responseLength = 0;
+        client->responseSent = 0;
+        client->nextFree = CY_HTTP_NO_FREE_CLIENT;
+
+        cyHttpParserInit(&client->parser);
+
         server->clientCount++;
 
-        LOG_D("Accepted client: slot: %llu socket: %llu", clientIndex, socket);
-
-        if (server->clientCount == server->clientCapacity) break;
+        LOG_D("Accepted HTTP client: slot=%zu", index);
     }
 
     return CY_RESULT_OK;
 }
 
-static void cyDisconnectClient(CyHttpServer* server, CyHttpClient* client) {
-    if (client->status == CY_HTTP_CLIENT_STATUS_UNUSED)
-        return;
 
-    LOG_D("Client disconnected: socket=%d received=%zu", client->socket, client->received);
+/* -------------------------------------------------------------
+ * Timeouts
+ * ------------------------------------------------------------- */
 
-    cySocketClose(client->socket);
-
-    client->socket = INVALID_SOCK;
-    client->status = CY_HTTP_CLIENT_STATUS_UNUSED;
-    client->received = 0;
-
-    server->clientCount--;
-}
-
-static size_t cyGetHttpHeaderSize(const char* buffer, const size_t limit) {
-    if (limit < 4) {
-        return 0;
+static bool cyHttpClientTimedOut(
+    const CyHttpClient *client,
+    const uint64_t now
+) {
+    if (client->state == CY_HTTP_CLIENT_UNUSED) {
+        return false;
     }
 
-    size_t headerLimit;
-    if (limit > CY_HTTP_MAX_REQUEST_HEADER_SIZE - 3) headerLimit = CY_HTTP_MAX_REQUEST_HEADER_SIZE - 3;
-    else headerLimit = limit - 3;
-
-    for (size_t i = 0; i < headerLimit; i++) {
-        if (
-            buffer[i] == '\r' &&
-            buffer[i + 1] == '\n' &&
-            buffer[i + 2] == '\r' &&
-            buffer[i + 3] == '\n'
-        ) return i + 4;
-    }
-
-    if (headerLimit == CY_HTTP_MAX_REQUEST_HEADER_SIZE - 3) return SIZE_MAX;
-
-    return 0;
-}
-
-static char cyNext(char** buffer, const char* end) {
-    if (*buffer >= end) return 0;
-    return *(*buffer)++;
-}
-
-static bool cySpace(char** buffer, const char* end) {
-    if (*buffer >= end) return false;
-    return *(*buffer)++ == ' ';
-}
-
-static bool cyWhiteD (char** buffer) {
-    const bool value = **buffer == ' ' || **buffer == '\t';
-    (*buffer)++;
-    return value;
-}
-
-static bool cyWhiteR (char** buffer) {
-    const bool value = **buffer == ' ' || **buffer == '\t';
-    (*buffer)--;
-    return value;
-}
-
-static bool cyLineBreak(char** buffer, const char* end) {
-    if (*buffer >= end - 1) return false;
-    return *(*buffer)++ == '\r' && *(*buffer)++ == '\n';
-}
-
-static CyHttpRequestMethod cyParseHttpHeaderMethod(char** buffer, const char* end) {
-    char c = cyNext(buffer, end);
-    switch (c) {
-#ifdef CY_HTTP_ENABLE_GET
-        case 'G':
-            if (
-                cyNext(buffer, end) == 'E' &&
-                cyNext(buffer, end) == 'T' &&
-                cySpace(buffer, end)
-            ) return CY_HTTP_REQUEST_METHOD_GET;
-            return CY_HTTP_REQUEST_METHOD_UNKNOWN;
-#endif
-
-#ifdef CY_HTTP_ENABLE_QUERY
-        case 'Q':
-            if (
-                cyNext(buffer, end) == 'U' &&
-                cyNext(buffer, end) == 'E' &&
-                cyNext(buffer, end) == 'R' &&
-                cyNext(buffer, end) == 'Y' &&
-                cySpace(buffer, end)
-            ) return CY_HTTP_REQUEST_METHOD_QUERY;
-            return CY_HTTP_REQUEST_METHOD_UNKNOWN;
-#endif
-
-#if defined(CY_HTTP_ENABLE_POST) || defined(CY_HTTP_ENABLE_PUT) || defined(CY_HTTP_ENABLE_PATCH)
-        case 'P':
-            c = cyNext(buffer, end);
-            switch (c) {
-#ifdef CY_HTTP_ENABLE_POST
-                case 'O':
-                    if (
-                        cyNext(buffer, end) == 'S' &&
-                        cyNext(buffer, end) == 'T' &&
-                        cySpace(buffer, end)
-                    ) return CY_HTTP_REQUEST_METHOD_POST;
-                    return CY_HTTP_REQUEST_METHOD_UNKNOWN;
-#endif
-#ifdef CY_HTTP_ENABLE_PUT
-                case 'U':
-                    if (
-                        cyNext(buffer, end) == 'T' &&
-                        cySpace(buffer, end)
-                    ) return CY_HTTP_REQUEST_METHOD_PUT;
-                    return CY_HTTP_REQUEST_METHOD_UNKNOWN;
-#endif
-#ifdef CY_HTTP_ENABLE_PATCH
-                case 'A':
-                    if (
-                        cyNext(buffer, end) == 'T' &&
-                        cyNext(buffer, end) == 'C' &&
-                        cyNext(buffer, end) == 'H' &&
-                        cySpace(buffer, end)
-                    ) return CY_HTTP_REQUEST_METHOD_PATCH;
-                    return CY_HTTP_REQUEST_METHOD_UNKNOWN;
-#endif
-                default:
-                    return CY_HTTP_REQUEST_METHOD_UNKNOWN;
-            }
-#endif
-
-#ifdef CY_HTTP_ENABLE_DELETE
-        case 'D':
-            if (
-                cyNext(buffer, end) == 'E' &&
-                cyNext(buffer, end) == 'L' &&
-                cyNext(buffer, end) == 'E' &&
-                cyNext(buffer, end) == 'T' &&
-                cyNext(buffer, end) == 'E' &&
-                cySpace(buffer, end)
-            ) return CY_HTTP_REQUEST_METHOD_DELETE;
-            return CY_HTTP_REQUEST_METHOD_UNKNOWN;
-#endif
-
-#ifdef CY_HTTP_ENABLE_HEAD
-        case 'H':
-            if (
-                cyNext(buffer, end) == 'E' &&
-                cyNext(buffer, end) == 'A' &&
-                cyNext(buffer, end) == 'D' &&
-                cySpace(buffer, end)
-            ) return CY_HTTP_REQUEST_METHOD_HEAD;
-            return CY_HTTP_REQUEST_METHOD_UNKNOWN;
-#endif
-
-#ifdef CY_HTTP_ENABLE_CONNECT
-        case 'C':
-            if (
-                cyNext(buffer, end) == 'O' &&
-                cyNext(buffer, end) == 'N' &&
-                cyNext(buffer, end) == 'N' &&
-                cyNext(buffer, end) == 'E' &&
-                cyNext(buffer, end) == 'C' &&
-                cyNext(buffer, end) == 'T' &&
-                cySpace(buffer, end)
-            ) return CY_HTTP_REQUEST_METHOD_CONNECT;
-            return CY_HTTP_REQUEST_METHOD_UNKNOWN;
-#endif
-
-#ifdef CY_HTTP_ENABLE_OPTIONS
-        case 'O':
-            if (
-                cyNext(buffer, end) == 'P' &&
-                cyNext(buffer, end) == 'T' &&
-                cyNext(buffer, end) == 'I' &&
-                cyNext(buffer, end) == 'O' &&
-                cyNext(buffer, end) == 'N' &&
-                cyNext(buffer, end) == 'S' &&
-                cySpace(buffer, end)
-            ) return CY_HTTP_REQUEST_METHOD_OPTIONS;
-            return CY_HTTP_REQUEST_METHOD_UNKNOWN;
-#endif
-
-#ifdef CY_HTTP_ENABLE_TRACE
-        case 'T':
-            if (
-                cyNext(buffer, end) == 'R' &&
-                cyNext(buffer, end) == 'A' &&
-                cyNext(buffer, end) == 'C' &&
-                cyNext(buffer, end) == 'E' &&
-                cySpace(buffer, end)
-            ) return CY_HTTP_REQUEST_METHOD_HEAD;
-            return CY_HTTP_REQUEST_METHOD_UNKNOWN;
-#endif
-
-        default:
-            return CY_HTTP_REQUEST_METHOD_UNKNOWN;
-    }
-}
-
-static size_t cyParseHttpHeaderTarget(char** buffer, const char* end) {
-    size_t length = 0;
-    char c = cyNext(buffer, end);
-
-    while (c != ' ') {
-        if (++length > CY_HTTP_MAX_REQUEST_TARGET_SIZE) return SIZE_MAX;
-
-        if (
-            c == 0 ||
-            c == '\r' ||
-            c == '\n'
-        ) return SIZE_MAX;
-
-        c = cyNext(buffer, end);
-    }
-
-    return length;
-}
-
-static CyHttpProtocol cyParseHttpHeaderProtocol(char** buffer, const char* end) {
     if (
-        cyNext(buffer, end) == 'H' &&
-        cyNext(buffer, end) == 'T' &&
-        cyNext(buffer, end) == 'T' &&
-        cyNext(buffer, end) == 'P' &&
-        cyNext(buffer, end) == '/' &&
-        cyNext(buffer, end) == '1' &&
-        cyNext(buffer, end) == '.'
+        client->parser.state == CY_HTTP_PARSER_REQUEST_LINE ||
+        client->parser.state == CY_HTTP_PARSER_HEADERS
     ) {
-        const char c = cyNext(buffer, end);
-        switch (c) {
-            case '1':
-                return CY_HTTP_PROTOCOL_1_1;
-            case '0':
-                return CY_HTTP_PROTOCOL_1_0;
-            default:
-        }
+        return now - client->connectedAt >=
+            CY_HTTP_HEADER_TIMEOUT_MS;
     }
 
-    return CY_HTTP_PROTOCOL_INVALID;
+    return now - client->lastActivity >=
+        CY_HTTP_REQUEST_TIMEOUT_MS;
 }
 
-static size_t cyParseHttpLineLength(char** buffer, const char* end) {
-    size_t length = 1;
 
-    char c = cyNext(buffer, end);
+/* -------------------------------------------------------------
+ * Response sending
+ * ------------------------------------------------------------- */
 
-    while (true) {
-        if (c == 0) return 0;
+static CyHttpSendResult cyHttpFlushResponse(
+    CyHttpClient *client
+) {
+    while (client->responseSent < client->responseLength) {
+        const size_t remaining =
+            client->responseLength - client->responseSent;
 
-        if (c == '\r') {
-            c = cyNext(buffer, end);
-            if (c == 0) return 0;
-            if (c == '\n') return ++length;
-        } else c = cyNext(buffer, end);
-        length++;
-    }
-}
+        int flags = 0;
 
-static size_t cyParseUInt(const char* s, const char* end) {
-    size_t value = 0;
-    while (s <= end) {
-        if (*s < '0' || *s > '9') return SIZE_MAX;
+#ifndef _WIN32
+#ifdef MSG_NOSIGNAL
+        flags |= MSG_NOSIGNAL;
+#endif
+#endif
 
-        const size_t digit = (size_t)(*s - '0');
+        const int sent = send(
+            client->socket,
+            client->responseBuffer + client->responseSent,
+            (int)remaining,
+            flags
+        );
 
-        if (value > (CY_HTTP_MAX_REQUEST_BODY_SIZE - digit) / 10) return SIZE_MAX;
-
-        value = value * 10 + digit;
-        s++;
-    }
-    return value;
-}
-
-static size_t cyParseHttpContentLength(const CyHttpRequest* requestHeader, const char* end) {
-    for (size_t i = requestHeader->headerCount - 1; i < SIZE_MAX; i--) {
-        char* buffer = requestHeader->headers[i];
-        char** bufferP = &buffer;
-
-        char c;
-        if (
-            ((c = cyNext(bufferP, end)) == 'C' || c == 'c') &&
-            ((c = cyNext(bufferP, end)) == 'O' || c == 'o') &&
-            ((c = cyNext(bufferP, end)) == 'N' || c == 'n') &&
-            ((c = cyNext(bufferP, end)) == 'T' || c == 't') &&
-            ((c = cyNext(bufferP, end)) == 'E' || c == 'e') &&
-            ((c = cyNext(bufferP, end)) == 'N' || c == 'n') &&
-            ((c = cyNext(bufferP, end)) == 'T' || c == 't') &&
-            cyNext(bufferP, end) == '-' &&
-            ((c = cyNext(bufferP, end)) == 'L' || c == 'l') &&
-            ((c = cyNext(bufferP, end)) == 'E' || c == 'e') &&
-            ((c = cyNext(bufferP, end)) == 'N' || c == 'n') &&
-            ((c = cyNext(bufferP, end)) == 'G' || c == 'g') &&
-            ((c = cyNext(bufferP, end)) == 'T' || c == 't') &&
-            ((c = cyNext(bufferP, end)) == 'H' || c == 'h') &&
-            cyNext(bufferP, end) == ':'
-        ) {
-            while (cyWhiteD(bufferP)) {}
-            const char* value = *bufferP;
-
-            const size_t lineLength = cyParseHttpLineLength(bufferP, end);
-            if (lineLength == 0) return 0;
-
-            *bufferP -= 3;
-            while (cyWhiteR(bufferP)) {}
-            const char* valueEnd = *bufferP;
-
-            return cyParseUInt(value, valueEnd);
-        }
-    }
-
-    return 0;
-}
-
-static bool cyParseHttpHeaderStr(CyHttpRequest* requestHeader, char* buffer, const size_t limit) {
-    char** bufferP = &buffer;
-    const char* end = buffer + limit;
-
-    requestHeader->method = cyParseHttpHeaderMethod(bufferP, end);
-    if (requestHeader->method == CY_HTTP_REQUEST_METHOD_UNKNOWN) return false;
-
-    requestHeader->target = buffer;
-    requestHeader->targetLength = cyParseHttpHeaderTarget(bufferP, end);
-    if (requestHeader->targetLength == SIZE_MAX) return false;
-
-    requestHeader->protocol = cyParseHttpHeaderProtocol(bufferP, end);
-    if (requestHeader->protocol == CY_HTTP_PROTOCOL_INVALID) return false;
-
-    if (!cyLineBreak(bufferP, end)) return false;
-
-    requestHeader->headers[0] = *bufferP;
-    requestHeader->headerCount = 1;
-    for (size_t i = 1; i < CY_HTTP_MAX_REQUEST_HEADERS; i++) {
-        const size_t headerSize = cyParseHttpLineLength(bufferP, end);
-        if (headerSize == 0) break;
-        requestHeader->headers[i] = *bufferP;
-        requestHeader->headerCount++;
-    }
-
-    if (
-        requestHeader->headerCount == CY_HTTP_MAX_REQUEST_HEADERS &&
-        !cyLineBreak(bufferP, end)
-    ) return false;
-
-    requestHeader->contentLength = cyParseHttpContentLength(requestHeader, end);
-    if (requestHeader->contentLength == SIZE_MAX) return false;
-
-    return true;
-}
-
-static bool cyPrepareRequest(CyHttpClient* client) {
-    return true;
-}
-
-static CyResult cyReceiveClientData(CyHttpServer* server, CyHttpRequest** requestHeader) {
-    if (server->clientCount == 0) return CY_RESULT_OK;
-
-    const uint64_t now = cyGetMonotonicTimeMs();
-
-    CyHttpRequest* request = nullptr;
-
-    for (size_t i = 0; i < server->clientCapacity; i++) {
-        CyHttpClient* client = &server->clients[i];
-
-        switch (client->status) {
-            case CY_HTTP_CLIENT_STATUS_CONNECTED:
-                break;
-            case CY_HTTP_CLIENT_STATUS_READY:
-                if (request == nullptr) request = &client->request;
-            default:
-                continue;
-        }
-
-        if (now - client->timestamp >= CY_HTTP_REQUEST_TIMEOUT_MS) {
-            LOG_D("Request timeout: socket=%u received=%zu", client->socket, client->received);
-            cyDisconnectClient(server, client);
+        if (sent > 0) {
+            client->responseSent += (size_t)sent;
             continue;
         }
 
-        const size_t available = CY_HTTP_BUFFER_SIZE - 1 - client->received;
+        if (sent == 0) {
+            return CY_HTTP_SEND_ERROR;
+        }
+
+        const CySocketError error = cySocketGetError();
+
+        if (error == CY_SOCKET_ERROR_INTR) {
+            continue;
+        }
+
+        if (error == CY_SOCKET_ERROR_WOULDBLOCK) {
+            return CY_HTTP_SEND_PENDING;
+        }
+
+        return CY_HTTP_SEND_ERROR;
+    }
+
+    return CY_HTTP_SEND_COMPLETE;
+}
+
+
+/* -------------------------------------------------------------
+ * Receive and parse
+ * ------------------------------------------------------------- */
+
+static CyHttpParseResult cyHttpReceiveClient(
+    CyHttpClient *client
+) {
+    for (;;) {
+        const size_t available =
+            CY_HTTP_BUFFER_SIZE - client->received;
+
         if (available == 0) {
-            cyDisconnectClient(server, client);
-            continue;
+            return CY_HTTP_PARSE_ERROR;
         }
 
         const int received = recv(
             client->socket,
-            client->buffer + client->received,
+            client->requestBuffer + client->received,
             (int)available,
             0
         );
 
         if (received > 0) {
             client->received += (size_t)received;
-            client->buffer[client->received] = '\0';
+            client->lastActivity = cyGetMonotonicTimeMs();
 
-            const size_t headerSize = cyGetHttpHeaderSize(client->buffer, client->received);
+            const CyHttpParseResult result = cyHttpParserParse(
+                &client->parser,
+                client->requestBuffer,
+                sizeof(client->requestBuffer),
+                client->received
+            );
 
-            if (headerSize == SIZE_MAX) {
-                cyDisconnectClient(server, client);
-                continue;
+            if (result != CY_HTTP_PARSE_INCOMPLETE) {
+                return result;
             }
 
-            if (headerSize == 0) {
-                continue;
-            }
-
-            if (!cyParseHttpHeaderStr(&client->request, client->buffer, headerSize)) {
-                cyDisconnectClient(server, client);
-                continue;
-            }
-
-            LOG_D("Request:");
-            LOG_D("\tMethod: %s", CY_HTTP_REQUEST_METHOD_STR[client->request.method]);
-            LOG_D("\tProtoc: %s", CY_HTTP_PROTOCOL_STR[client->request.protocol]);
-            LOG_D("\tHeader (%llu)", client->request.headerCount);
-            LOG_D("\tContent Length: %llu", client->request.contentLength);
-
-            if (client->received - headerSize >= client->request.contentLength) {
-                if (cyPrepareRequest(client)) {
-                    client->status = CY_HTTP_CLIENT_STATUS_READY;
-                    if (request == nullptr) request = &client->request;
-                } else {
-                    cyDisconnectClient(server, client);
-                }
-            }
             continue;
         }
 
         if (received == 0) {
-            cyDisconnectClient(server, client);
-            continue;
+            return CY_HTTP_PARSE_ERROR;
         }
 
         const CySocketError error = cySocketGetError();
 
-        if (
-            error == CY_SOCKET_ERROR_WOULDBLOCK ||
-            error == CY_SOCKET_ERROR_INTR
-        )
+        if (error == CY_SOCKET_ERROR_INTR) {
             continue;
+        }
 
-        cyDisconnectClient(server, client);
+        if (error == CY_SOCKET_ERROR_WOULDBLOCK) {
+            return CY_HTTP_PARSE_INCOMPLETE;
+        }
+
+        return CY_HTTP_PARSE_ERROR;
+    }
+}
+
+
+/* -------------------------------------------------------------
+ * Server lifecycle
+ * ------------------------------------------------------------- */
+
+CyResult cyCreateHttpServer(
+    CyHttpServer *server,
+    const size_t clientCapacity
+) {
+    if (
+        clientCapacity == 0 ||
+        clientCapacity > SIZE_MAX / sizeof(CyHttpClient)
+    ) {
+        return CY_RESULT_ERROR_ARGUMENT;
     }
 
-    *requestHeader = request;
+    const unsigned short port =
+        server->port == 0
+            ? CY_SERVER_PORT_HTTP
+            : server->port;
+
+    server->socket = INVALID_SOCK;
+    server->clients = nullptr;
+    server->clientCount = 0;
+    server->clientCapacity = 0;
+    server->requestCount = 0;
+    server->freeClientHead = CY_HTTP_NO_FREE_CLIENT;
+    server->pollCursor = 0;
+
+    server->port = port;
+
+    CyHttpClient *clients = malloc(
+        clientCapacity * sizeof(CyHttpClient)
+    );
+
+    if (clients == nullptr) {
+        return CY_RESULT_ERROR_ALLOC;
+    }
+
+    server->clients = clients;
+    server->clientCapacity = clientCapacity;
+
+    for (size_t i = 0; i < clientCapacity; ++i) {
+        clients[i].socket = INVALID_SOCK;
+        clients[i].state = CY_HTTP_CLIENT_UNUSED;
+
+        clients[i].received = 0;
+        clients[i].responseLength = 0;
+        clients[i].responseSent = 0;
+
+        clients[i].nextFree =
+            i + 1 < clientCapacity
+                ? i + 1
+                : CY_HTTP_NO_FREE_CLIENT;
+    }
+
+    server->freeClientHead = 0;
+
+    const CySocket sock = socket(
+        AF_INET,
+        SOCK_STREAM,
+        IPPROTO_TCP
+    );
+
+    if (sock == INVALID_SOCK) {
+        free(server->clients);
+        server->clients = nullptr;
+        server->clientCapacity = 0;
+        server->freeClientHead = CY_HTTP_NO_FREE_CLIENT;
+
+        return CY_RESULT_ERROR_SOCKET;
+    }
+
+    server->socket = sock;
+
+    if (cySocketSetNonBlocking(sock, true) != 0) {
+        cySocketClose(sock);
+        free(server->clients);
+
+        server->socket = INVALID_SOCK;
+        server->clients = nullptr;
+        server->clientCapacity = 0;
+        server->freeClientHead = CY_HTTP_NO_FREE_CLIENT;
+
+        return CY_RESULT_ERROR_SOCKET;
+    }
+
+    const struct sockaddr_in address = {
+        .sin_family = AF_INET,
+        .sin_port = htons(port),
+        .sin_addr.s_addr = INADDR_ANY
+    };
+
+    if (
+        bind(
+            sock,
+            (const struct sockaddr *)&address,
+            sizeof(address)
+        ) == SOCKET_ERROR
+    ) {
+        cySocketClose(sock);
+        free(server->clients);
+
+        server->socket = INVALID_SOCK;
+        server->clients = nullptr;
+        server->clientCapacity = 0;
+        server->freeClientHead = CY_HTTP_NO_FREE_CLIENT;
+
+        return CY_RESULT_ERROR_SOCKET;
+    }
+
+    if (listen(sock, SOMAXCONN) == SOCKET_ERROR) {
+        cySocketClose(sock);
+        free(server->clients);
+
+        server->socket = INVALID_SOCK;
+        server->clients = nullptr;
+        server->clientCapacity = 0;
+        server->freeClientHead = CY_HTTP_NO_FREE_CLIENT;
+
+        return CY_RESULT_ERROR_SOCKET;
+    }
+
+    LOG_D("Started HTTP server: http://localhost:%u", (unsigned int)port);
 
     return CY_RESULT_OK;
 }
 
-CyResult cyGetHttpRequest(CyHttpServer* server, CyHttpRequest** request) {
-    if (server->clientCount < server->clientCapacity) {
-        if (cyAcceptClients(server) != CY_RESULT_OK) return CY_RESULT_ERROR;
+
+void cyDestroyHttpServer(CyHttpServer *server) {
+    for (size_t i = 0; i < server->clientCapacity; ++i) {
+        CyHttpClient *client = &server->clients[i];
+
+        if (client->state != CY_HTTP_CLIENT_UNUSED) {
+            cySocketClose(client->socket);
+            client->state = CY_HTTP_CLIENT_UNUSED;
+        }
     }
 
-    if (cyReceiveClientData(server, request) != CY_RESULT_OK) return CY_RESULT_ERROR;
+    free(server->clients);
+    server->clients = nullptr;
 
-    return 0;
+    server->clientCount = 0;
+    server->clientCapacity = 0;
+    server->freeClientHead = CY_HTTP_NO_FREE_CLIENT;
+    server->pollCursor = 0;
+
+    cySocketClose(server->socket);
+    server->socket = INVALID_SOCK;
 }
 
-int cySetHttpResponse(CyHttpServer* server, const CyHttpRequest* request, const CyHttpResponse* response) {
-    unsigned int pointer = 9;
-    char responseBuffer[4096];
 
-    memcpy(responseBuffer, "HTTP/1.1 ", 9);
+/* -------------------------------------------------------------
+ * Public polling API
+ * ------------------------------------------------------------- */
 
-    const char* codeStr = CY_HTTP_RESPONSE_CODE_STR[response->code];
-    unsigned int len = strlen(codeStr);
-    memcpy(responseBuffer + pointer, codeStr,  len);
-    pointer += len;
+CyResult cyGetHttpRequest(
+    CyHttpServer *server,
+    CyHttpRequest **request
+) {
+    *request = nullptr;
 
-    responseBuffer[pointer++] = '\r';
-    responseBuffer[pointer++] = '\n';
+    if (server->freeClientHead != CY_HTTP_NO_FREE_CLIENT) {
+        const CyResult acceptResult = cyHttpAcceptClients(server);
 
-    for (unsigned int i = 0; i < response->headerCount; i++) {
-        len = strlen(response->headers[i]);
-        memcpy(responseBuffer + pointer, response->headers[i], len);
-        pointer += len;
-
-        responseBuffer[pointer++] = '\r';
-        responseBuffer[pointer++] = '\n';
+        if (acceptResult != CY_RESULT_OK) {
+            return acceptResult;
+        }
     }
 
-    if (response->bodySize > 0) {
-        len = snprintf(responseBuffer + pointer, sizeof(responseBuffer) - pointer, "Content-Length: %llu\r\n\r\n%s", response->bodySize, response->body);
-        pointer += len;
+    if (server->clientCount == 0) {
+        return CY_RESULT_OK;
     }
 
-    CyHttpClient* client = CY_CONTAINER_OF(request, CyHttpClient, request);
+    const uint64_t now = cyGetMonotonicTimeMs();
 
-    if (send(
-        client->socket,
-        responseBuffer,
-        (int)pointer,
-        0) != 0
+    const size_t capacity = server->clientCapacity;
+    const size_t start = server->pollCursor;
+
+    for (size_t offset = 0; offset < capacity; ++offset) {
+        const size_t index = (start + offset) % capacity;
+        CyHttpClient *client = &server->clients[index];
+
+        if (client->state == CY_HTTP_CLIENT_UNUSED) {
+            continue;
+        }
+
+        if (client->state == CY_HTTP_CLIENT_PROCESSING) {
+            continue;
+        }
+
+        if (cyHttpClientTimedOut(client, now)) {
+            LOG_D("HTTP client timeout: slot=%zu", index);
+            cyHttpDisconnectClient(server, client);
+            continue;
+        }
+
+        if (client->state == CY_HTTP_CLIENT_WRITING) {
+            const CyHttpSendResult result =
+                cyHttpFlushResponse(client);
+
+            if (result == CY_HTTP_SEND_COMPLETE || result == CY_HTTP_SEND_ERROR) {
+                cyHttpDisconnectClient(server, client);
+            }
+
+            continue;
+        }
+
+        const CyHttpParseResult result =
+            cyHttpReceiveClient(client);
+
+        if (result == CY_HTTP_PARSE_ERROR) {
+            LOG_D("Invalid HTTP request: slot=%zu", index);
+            cyHttpDisconnectClient(server, client);
+            continue;
+        }
+
+        if (result == CY_HTTP_PARSE_COMPLETE) {
+            client->state = CY_HTTP_CLIENT_PROCESSING;
+            server->requestCount++;
+
+            *request = &client->parser.request;
+
+            server->pollCursor =
+                (index + 1) % capacity;
+
+            return CY_RESULT_OK;
+        }
+    }
+
+    server->pollCursor = (start + 1) % capacity;
+
+    return CY_RESULT_OK;
+}
+
+
+/* -------------------------------------------------------------
+ * Public response API
+ * ------------------------------------------------------------- */
+
+CyResult cySetHttpResponse(
+    CyHttpServer *server,
+    const CyHttpRequest *request,
+    const CyHttpResponse *response
+) {
+    /*
+     * The request is a member of:
+     *
+     * CyHttpClient
+     *   -> CyHttpParser
+     *       -> CyHttpRequest
+     *
+     * Recover the owning client without storing an extra pointer
+     * in every request.
+     */
+    CyHttpClient *client = (CyHttpClient *)(
+        (char *)request
+        - offsetof(CyHttpClient, parser)
+        - offsetof(CyHttpParser, request)
+    );
+
+    if (
+        client->state != CY_HTTP_CLIENT_PROCESSING ||
+        client->socket == INVALID_SOCK
     ) {
-        cyDisconnectClient(server, client);
-        return 1;
+        return CY_RESULT_ERROR_ARGUMENT;
     }
 
-    cyDisconnectClient(server, client);
-    return 0;
+    size_t bytesWritten = 0;
+
+    const CyHttpSerializeResult serializeResult =
+        cyHttpSerializeResponse(
+            response,
+            client->parser.request.method,
+            client->responseBuffer,
+            sizeof(client->responseBuffer),
+            &bytesWritten
+        );
+
+    if (serializeResult != CY_HTTP_SERIALIZE_SUCCESS) {
+        cyHttpDisconnectClient(server, client);
+
+        return CY_RESULT_ERROR;
+    }
+
+    client->responseLength = bytesWritten;
+    client->responseSent = 0;
+    client->state = CY_HTTP_CLIENT_WRITING;
+    client->lastActivity = cyGetMonotonicTimeMs();
+
+    const CyHttpSendResult sendResult =
+        cyHttpFlushResponse(client);
+
+    if (sendResult == CY_HTTP_SEND_COMPLETE) {
+        cyHttpDisconnectClient(server, client);
+        return CY_RESULT_OK;
+    }
+
+    if (sendResult == CY_HTTP_SEND_ERROR) {
+        cyHttpDisconnectClient(server, client);
+        return CY_RESULT_ERROR_SOCKET;
+    }
+
+    return CY_RESULT_OK;
 }

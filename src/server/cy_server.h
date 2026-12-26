@@ -11,7 +11,7 @@
 
 volatile sig_atomic_t CY_SERVERS_SHOULD_TERMINATE = false;
 
-static void cyServerHandleSignal(int signal) {
+static void cyServerHandleSignal(int) {
     CY_SERVERS_SHOULD_TERMINATE = true;
 }
 
