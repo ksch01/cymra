@@ -27,7 +27,7 @@ int main() {
 
     if (cyCreateHttpServer(&server, 1028) != 0) CYMRA_FAIL_M(CYMRA_FAIL_SERVER_CREATE, "Cymra server create failed.\n");
 
-    CyHttpRequest* request;
+    CyHttpRequest* request = nullptr;
 
     char* headers[] = {
         "Content-Type: text/html; charset=utf-8",

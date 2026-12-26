@@ -16,3 +16,26 @@ endif()
 if(CMAKE_BUILD_TYPE STREQUAL "Debug")
     add_compile_definitions(CYMRA_BUILD_DEBUG)
 endif()
+
+if(CMAKE_BUILD_TYPE STREQUAL "Debug")
+    target_compile_options(cymra PRIVATE
+            -g
+            -O0
+            -Wall
+            -Wextra
+    )
+elseif (CMAKE_BUILD_TYPE STREQUAL "Release")
+    target_compile_options(cymra PRIVATE
+            -O3
+            -march=native
+            -DNDEBUG
+    )
+else()
+    target_compile_options(cymra PRIVATE
+            -O2
+            -Wall
+            -Wextra
+            -Werror
+            -march=native
+    )
+endif()
