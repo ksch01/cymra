@@ -6,7 +6,7 @@
 #include <stdio.h>
 #include <stddef.h>
 
-#include "server/cy_server_http.h"
+#include "server/cy_http_server.h"
 
 #include "util/cy_log.h"
 #include "util/cy_time.h"
@@ -290,7 +290,7 @@ static CyHttpRequestMethod cyParseHttpHeaderMethod(char** buffer, const char* en
                 cyNext(buffer, end) == 'N' &&
                 cyNext(buffer, end) == 'S' &&
                 cySpace(buffer, end)
-            ) return CY_HTTP_REQUEST_METHOD_HEAD;
+            ) return CY_HTTP_REQUEST_METHOD_OPTIONS;
             return CY_HTTP_REQUEST_METHOD_INVALID;
 #endif
 

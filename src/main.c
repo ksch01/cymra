@@ -7,8 +7,12 @@
 
 #include "util/cy_log.h"
 #include "server/cy_server.h"
-#include "server/cy_server_http.h"
+#include "server/cy_http_server.h"
 #include "platform/cy_socket.h"
+
+#ifndef CYMRA_HTTP_CLIENT_CAPACITY
+#define CYMRA_HTTP_CLIENT_CAPACITY 32
+#endif
 
 #define CYMRA_FAIL_M(_result, _format, _args...) {\
     result = _result;\
@@ -25,7 +29,7 @@ int main() {
     CyHttpServer server = {};
     if (cyServerInit() != 0) CYMRA_FAIL_M(CYMRA_FAIL_SERVER_INIT, "Cymra server init failed.\n");
 
-    if (cyCreateHttpServer(&server, 1028) != 0) CYMRA_FAIL_M(CYMRA_FAIL_SERVER_CREATE, "Cymra server create failed.\n");
+    if (cyCreateHttpServer(&server, CYMRA_HTTP_CLIENT_CAPACITY) != 0) CYMRA_FAIL_M(CYMRA_FAIL_SERVER_CREATE, "Cymra server create failed.\n");
 
     CyHttpRequest* request = nullptr;
 
