@@ -192,7 +192,7 @@ static CyHttpRequestMethod cyParseHttpHeaderMethod(char** buffer, const char* en
                 cyNext(buffer, end) == 'T' &&
                 cySpace(buffer, end)
             ) return CY_HTTP_REQUEST_METHOD_GET;
-            return CY_HTTP_REQUEST_METHOD_INVALID;
+            return CY_HTTP_REQUEST_METHOD_UNKNOWN;
 #endif
 
 #ifdef CY_HTTP_ENABLE_QUERY
@@ -204,7 +204,7 @@ static CyHttpRequestMethod cyParseHttpHeaderMethod(char** buffer, const char* en
                 cyNext(buffer, end) == 'Y' &&
                 cySpace(buffer, end)
             ) return CY_HTTP_REQUEST_METHOD_QUERY;
-            return CY_HTTP_REQUEST_METHOD_INVALID;
+            return CY_HTTP_REQUEST_METHOD_UNKNOWN;
 #endif
 
 #if defined(CY_HTTP_ENABLE_POST) || defined(CY_HTTP_ENABLE_PUT) || defined(CY_HTTP_ENABLE_PATCH)
@@ -218,7 +218,7 @@ static CyHttpRequestMethod cyParseHttpHeaderMethod(char** buffer, const char* en
                         cyNext(buffer, end) == 'T' &&
                         cySpace(buffer, end)
                     ) return CY_HTTP_REQUEST_METHOD_POST;
-                    return CY_HTTP_REQUEST_METHOD_INVALID;
+                    return CY_HTTP_REQUEST_METHOD_UNKNOWN;
 #endif
 #ifdef CY_HTTP_ENABLE_PUT
                 case 'U':
@@ -226,7 +226,7 @@ static CyHttpRequestMethod cyParseHttpHeaderMethod(char** buffer, const char* en
                         cyNext(buffer, end) == 'T' &&
                         cySpace(buffer, end)
                     ) return CY_HTTP_REQUEST_METHOD_PUT;
-                    return CY_HTTP_REQUEST_METHOD_INVALID;
+                    return CY_HTTP_REQUEST_METHOD_UNKNOWN;
 #endif
 #ifdef CY_HTTP_ENABLE_PATCH
                 case 'A':
@@ -236,10 +236,10 @@ static CyHttpRequestMethod cyParseHttpHeaderMethod(char** buffer, const char* en
                         cyNext(buffer, end) == 'H' &&
                         cySpace(buffer, end)
                     ) return CY_HTTP_REQUEST_METHOD_PATCH;
-                    return CY_HTTP_REQUEST_METHOD_INVALID;
+                    return CY_HTTP_REQUEST_METHOD_UNKNOWN;
 #endif
                 default:
-                    return CY_HTTP_REQUEST_METHOD_INVALID;
+                    return CY_HTTP_REQUEST_METHOD_UNKNOWN;
             }
 #endif
 
@@ -253,7 +253,7 @@ static CyHttpRequestMethod cyParseHttpHeaderMethod(char** buffer, const char* en
                 cyNext(buffer, end) == 'E' &&
                 cySpace(buffer, end)
             ) return CY_HTTP_REQUEST_METHOD_DELETE;
-            return CY_HTTP_REQUEST_METHOD_INVALID;
+            return CY_HTTP_REQUEST_METHOD_UNKNOWN;
 #endif
 
 #ifdef CY_HTTP_ENABLE_HEAD
@@ -264,7 +264,7 @@ static CyHttpRequestMethod cyParseHttpHeaderMethod(char** buffer, const char* en
                 cyNext(buffer, end) == 'D' &&
                 cySpace(buffer, end)
             ) return CY_HTTP_REQUEST_METHOD_HEAD;
-            return CY_HTTP_REQUEST_METHOD_INVALID;
+            return CY_HTTP_REQUEST_METHOD_UNKNOWN;
 #endif
 
 #ifdef CY_HTTP_ENABLE_CONNECT
@@ -278,7 +278,7 @@ static CyHttpRequestMethod cyParseHttpHeaderMethod(char** buffer, const char* en
                 cyNext(buffer, end) == 'T' &&
                 cySpace(buffer, end)
             ) return CY_HTTP_REQUEST_METHOD_CONNECT;
-            return CY_HTTP_REQUEST_METHOD_INVALID;
+            return CY_HTTP_REQUEST_METHOD_UNKNOWN;
 #endif
 
 #ifdef CY_HTTP_ENABLE_OPTIONS
@@ -292,7 +292,7 @@ static CyHttpRequestMethod cyParseHttpHeaderMethod(char** buffer, const char* en
                 cyNext(buffer, end) == 'S' &&
                 cySpace(buffer, end)
             ) return CY_HTTP_REQUEST_METHOD_OPTIONS;
-            return CY_HTTP_REQUEST_METHOD_INVALID;
+            return CY_HTTP_REQUEST_METHOD_UNKNOWN;
 #endif
 
 #ifdef CY_HTTP_ENABLE_TRACE
@@ -304,11 +304,11 @@ static CyHttpRequestMethod cyParseHttpHeaderMethod(char** buffer, const char* en
                 cyNext(buffer, end) == 'E' &&
                 cySpace(buffer, end)
             ) return CY_HTTP_REQUEST_METHOD_HEAD;
-            return CY_HTTP_REQUEST_METHOD_INVALID;
+            return CY_HTTP_REQUEST_METHOD_UNKNOWN;
 #endif
 
         default:
-            return CY_HTTP_REQUEST_METHOD_INVALID;
+            return CY_HTTP_REQUEST_METHOD_UNKNOWN;
     }
 }
 
@@ -431,7 +431,7 @@ static bool cyParseHttpHeaderStr(CyHttpRequest* requestHeader, char* buffer, con
     const char* end = buffer + limit;
 
     requestHeader->method = cyParseHttpHeaderMethod(bufferP, end);
-    if (requestHeader->method == CY_HTTP_REQUEST_METHOD_INVALID) return false;
+    if (requestHeader->method == CY_HTTP_REQUEST_METHOD_UNKNOWN) return false;
 
     requestHeader->target = buffer;
     requestHeader->targetLength = cyParseHttpHeaderTarget(bufferP, end);

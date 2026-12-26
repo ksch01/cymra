@@ -8,6 +8,7 @@
 
 // define detected http methods
 #define CY_HTTP_ENABLE_GET
+// #define CY_HTTP_ENABLE_CUSTOM_REQUEST_METHODS
 
 // define build type dependent loging behavior
 #ifdef CYMRA_BUILD_DEBUG

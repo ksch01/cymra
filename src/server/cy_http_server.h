@@ -87,11 +87,10 @@ typedef enum CyHttpRequestMethod {
     CY_HTTP_REQUEST_METHOD_PATCH,
 #endif
 
-    CY_HTTP_REQUEST_METHOD_UNKNOWN,
-    CY_HTTP_REQUEST_METHOD_INVALID
+    CY_HTTP_REQUEST_METHOD_UNKNOWN
 } CyHttpRequestMethod;
 
-static const char* const CY_HTTP_REQUEST_METHOD_STR[] = {
+static const char *const CY_HTTP_REQUEST_METHOD_STR[] = {
 #ifdef CY_HTTP_ENABLE_GET
     "GET",
 #endif
