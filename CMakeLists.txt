@@ -1,4 +1,4 @@
-cmake_minimum_required(VERSION 4.0)
+cmake_minimum_required(VERSION 3.31)
 project(cymra LANGUAGES C)
 
 set(CMAKE_C_STANDARD 23)
