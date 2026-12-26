@@ -47,7 +47,7 @@ static CyHttpParseResult parse(
 }
 
 /* A complete, valid HTTP/1.1 request. */
-static bool test_simple_get(void)
+static bool test_simple_get()
 {
     char buffer[TEST_BUFFER_SIZE] =
         "GET /hello HTTP/1.1\r\n"
@@ -71,7 +71,7 @@ static bool test_simple_get(void)
 }
 
 /* The query string must be separated from the path. */
-static bool test_query_string(void)
+static bool test_query_string()
 {
     char buffer[TEST_BUFFER_SIZE] =
         "GET /users?id=42&active=true HTTP/1.1\r\n"
@@ -97,7 +97,7 @@ static bool test_query_string(void)
 }
 
 /* A request can arrive in multiple TCP reads. */
-static bool test_fragmented_request(void)
+static bool test_fragmented_request()
 {
     char buffer[TEST_BUFFER_SIZE] = {0};
 
@@ -128,7 +128,7 @@ static bool test_fragmented_request(void)
 }
 
 /* The body can also arrive in multiple reads. */
-static bool test_fragmented_body(void)
+static bool test_fragmented_body()
 {
     char buffer[TEST_BUFFER_SIZE] = {0};
 
@@ -165,7 +165,7 @@ static bool test_fragmented_body(void)
 }
 
 /* HTTP/1.1 requires exactly one Host header. */
-static bool test_missing_host(void)
+static bool test_missing_host()
 {
     char buffer[TEST_BUFFER_SIZE] =
         "GET / HTTP/1.1\r\n"
@@ -181,7 +181,7 @@ static bool test_missing_host(void)
 }
 
 /* Duplicate Host headers must be rejected. */
-static bool test_duplicate_host(void)
+static bool test_duplicate_host()
 {
     char buffer[TEST_BUFFER_SIZE] =
         "GET / HTTP/1.1\r\n"
@@ -199,7 +199,7 @@ static bool test_duplicate_host(void)
 }
 
 /* Duplicate Content-Length headers must be rejected. */
-static bool test_duplicate_content_length(void)
+static bool test_duplicate_content_length()
 {
     char buffer[TEST_BUFFER_SIZE] =
         "POST / HTTP/1.1\r\n"
@@ -219,7 +219,7 @@ static bool test_duplicate_content_length(void)
 }
 
 /* Content-Length must contain decimal digits only. */
-static bool test_invalid_content_length(void)
+static bool test_invalid_content_length()
 {
     char buffer[TEST_BUFFER_SIZE] =
         "POST / HTTP/1.1\r\n"
@@ -237,7 +237,7 @@ static bool test_invalid_content_length(void)
 }
 
 /* Transfer-Encoding is currently unsupported. */
-static bool test_unsupported_transfer_encoding(void)
+static bool test_unsupported_transfer_encoding()
 {
     char buffer[TEST_BUFFER_SIZE] =
         "POST / HTTP/1.1\r\n"
@@ -259,7 +259,7 @@ static bool test_unsupported_transfer_encoding(void)
 }
 
 /* Content-Length and Transfer-Encoding together are rejected. */
-static bool test_transfer_encoding_with_content_length(void)
+static bool test_transfer_encoding_with_content_length()
 {
     char buffer[TEST_BUFFER_SIZE] =
         "POST / HTTP/1.1\r\n"
@@ -278,7 +278,7 @@ static bool test_transfer_encoding_with_content_length(void)
 }
 
 /* Invalid line endings must be rejected. */
-static bool test_invalid_line_ending(void)
+static bool test_invalid_line_ending()
 {
     char buffer[TEST_BUFFER_SIZE] =
         "GET / HTTP/1.1\n"
@@ -294,7 +294,56 @@ static bool test_invalid_line_ending(void)
     return true;
 }
 
-int main(void)
+static bool test_http_methods()
+{
+    const struct {
+        const char* name;
+        CyHttpRequestMethod expected;
+    } cases[] = {
+        { .name = "GET",     .expected = CY_HTTP_METHOD_GET },
+        { .name = "HEAD",    .expected = CY_HTTP_METHOD_HEAD },
+        { .name = "POST",    .expected = CY_HTTP_METHOD_POST },
+        { .name = "PUT",     .expected = CY_HTTP_METHOD_PUT },
+        { .name = "DELETE",  .expected = CY_HTTP_METHOD_DELETE },
+        { .name = "CONNECT", .expected = CY_HTTP_METHOD_CONNECT },
+        { .name = "OPTIONS", .expected = CY_HTTP_METHOD_OPTIONS },
+        { .name = "TRACE",   .expected = CY_HTTP_METHOD_TRACE },
+        { .name = "PATCH",   .expected = CY_HTTP_METHOD_PATCH },
+        { .name = "UNKNOWN", .expected = CY_HTTP_METHOD_UNKNOWN },
+        { .name = "SOMETHING", .expected = CY_HTTP_METHOD_UNKNOWN },
+        { .name = "get", .expected = CY_HTTP_METHOD_UNKNOWN },
+    };
+
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
+        char buffer[TEST_BUFFER_SIZE];
+
+        const int length = snprintf(
+            buffer,
+            sizeof(buffer),
+            "%s / HTTP/1.1\r\n"
+            "Host: localhost\r\n"
+            "\r\n",
+            cases[i].name
+        );
+
+        CHECK(length > 0);
+        CHECK((size_t)length < sizeof(buffer));
+
+        CyHttpParser parser;
+        cyHttpParserInit(&parser);
+
+        CHECK(
+            parse(&parser, buffer, (size_t)length)
+            == CY_HTTP_PARSE_COMPLETE
+        );
+
+        CHECK(parser.request.method == cases[i].expected);
+    }
+
+    return true;
+}
+
+int main()
 {
     TEST(simple_get);
     TEST(query_string);
@@ -307,6 +356,7 @@ int main(void)
     TEST(unsupported_transfer_encoding);
     TEST(transfer_encoding_with_content_length);
     TEST(invalid_line_ending);
+    TEST(http_methods);
 
     printf("\nTests: %d, Failed: %d\n", testsRun, testsFailed);
 

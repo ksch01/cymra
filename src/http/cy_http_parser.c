@@ -6,6 +6,8 @@
 
 #include "cy_http_parser.h"
 
+#include <string.h>
+
 void cyHttpParserInit(CyHttpParser *parser) {
     if (parser == nullptr)
         return;
@@ -22,8 +24,7 @@ typedef enum CyHttpLineResult {
     CY_HTTP_LINE_INVALID
 } CyHttpLineResult;
 
-static bool cyHttpIsTokenChar(char c)
-{
+static bool cyHttpIsTokenChar(const char c) {
     if ((c >= 'a' && c <= 'z') ||
         (c >= 'A' && c <= 'Z') ||
         (c >= '0' && c <= '9'))
@@ -50,6 +51,27 @@ static bool cyHttpIsTokenChar(char c)
         default:
             return false;
     }
+}
+
+static CyHttpRequestMethod cyHttpGetMethod(const CyString method) {
+#define CY_HTTP_MATCH_METHOD(name, value) \
+        if (method.length == sizeof(name) - 1 && \
+            memcmp(method.data, name, sizeof(name) - 1) == 0) \
+            return value;
+
+    CY_HTTP_MATCH_METHOD("GET",     CY_HTTP_METHOD_GET)
+    CY_HTTP_MATCH_METHOD("HEAD",    CY_HTTP_METHOD_HEAD)
+    CY_HTTP_MATCH_METHOD("POST",    CY_HTTP_METHOD_POST)
+    CY_HTTP_MATCH_METHOD("PUT",     CY_HTTP_METHOD_PUT)
+    CY_HTTP_MATCH_METHOD("DELETE",  CY_HTTP_METHOD_DELETE)
+    CY_HTTP_MATCH_METHOD("CONNECT", CY_HTTP_METHOD_CONNECT)
+    CY_HTTP_MATCH_METHOD("OPTIONS", CY_HTTP_METHOD_OPTIONS)
+    CY_HTTP_MATCH_METHOD("TRACE",   CY_HTTP_METHOD_TRACE)
+    CY_HTTP_MATCH_METHOD("PATCH",   CY_HTTP_METHOD_PATCH)
+
+    #undef CY_HTTP_MATCH_METHOD
+
+    return CY_HTTP_METHOD_UNKNOWN;
 }
 
 static CyHttpLineResult cyHttpFindLine(
@@ -162,6 +184,7 @@ static bool cyHttpParseRequestLine(
     if (target.length > CY_HTTP_MAX_REQUEST_TARGET_SIZE)
         return false;
 
+    parser->request.method = cyHttpGetMethod(method);
 #ifdef CY_HTTP_ENABLE_CUSTOM_REQUEST_METHODS
     parser->request.methodName = method;
 #endif
