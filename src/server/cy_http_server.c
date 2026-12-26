@@ -184,7 +184,7 @@ static bool cyLineBreak(char** buffer, const char* end) {
 static CyHttpRequestMethod cyParseHttpHeaderMethod(char** buffer, const char* end) {
     char c = cyNext(buffer, end);
     switch (c) {
-#ifdef CY_DETECT_HTTP_REQUEST_METHOD_GET
+#ifdef CY_HTTP_ENABLE_GET
         case 'G':
             if (
                 cyNext(buffer, end) == 'E' &&
@@ -194,7 +194,7 @@ static CyHttpRequestMethod cyParseHttpHeaderMethod(char** buffer, const char* en
             return CY_HTTP_REQUEST_METHOD_INVALID;
 #endif
 
-#ifdef CY_DETECT_HTTP_REQUEST_METHOD_QUERY
+#ifdef CY_HTTP_ENABLE_QUERY
         case 'Q':
             if (
                 cyNext(buffer, end) == 'U' &&
@@ -206,11 +206,11 @@ static CyHttpRequestMethod cyParseHttpHeaderMethod(char** buffer, const char* en
             return CY_HTTP_REQUEST_METHOD_INVALID;
 #endif
 
-#if defined(CY_DETECT_HTTP_REQUEST_METHOD_POST) || defined(CY_DETECT_HTTP_REQUEST_METHOD_PUT) || defined(CY_DETECT_HTTP_REQUEST_METHOD_PATCH)
+#if defined(CY_HTTP_ENABLE_POST) || defined(CY_HTTP_ENABLE_PUT) || defined(CY_HTTP_ENABLE_PATCH)
         case 'P':
             c = cyNext(buffer, end);
             switch (c) {
-#ifdef CY_DETECT_HTTP_REQUEST_METHOD_POST
+#ifdef CY_HTTP_ENABLE_POST
                 case 'O':
                     if (
                         cyNext(buffer, end) == 'S' &&
@@ -219,7 +219,7 @@ static CyHttpRequestMethod cyParseHttpHeaderMethod(char** buffer, const char* en
                     ) return CY_HTTP_REQUEST_METHOD_POST;
                     return CY_HTTP_REQUEST_METHOD_INVALID;
 #endif
-#ifdef CY_DETECT_HTTP_REQUEST_METHOD_PUT
+#ifdef CY_HTTP_ENABLE_PUT
                 case 'U':
                     if (
                         cyNext(buffer, end) == 'T' &&
@@ -227,7 +227,7 @@ static CyHttpRequestMethod cyParseHttpHeaderMethod(char** buffer, const char* en
                     ) return CY_HTTP_REQUEST_METHOD_PUT;
                     return CY_HTTP_REQUEST_METHOD_INVALID;
 #endif
-#ifdef CY_DETECT_HTTP_REQUEST_METHOD_PATCH
+#ifdef CY_HTTP_ENABLE_PATCH
                 case 'A':
                     if (
                         cyNext(buffer, end) == 'T' &&
@@ -242,7 +242,7 @@ static CyHttpRequestMethod cyParseHttpHeaderMethod(char** buffer, const char* en
             }
 #endif
 
-#ifdef CY_DETECT_HTTP_REQUEST_METHOD_DELETE
+#ifdef CY_HTTP_ENABLE_DELETE
         case 'D':
             if (
                 cyNext(buffer, end) == 'E' &&
@@ -255,7 +255,7 @@ static CyHttpRequestMethod cyParseHttpHeaderMethod(char** buffer, const char* en
             return CY_HTTP_REQUEST_METHOD_INVALID;
 #endif
 
-#ifdef CY_DETECT_HTTP_REQUEST_METHOD_HEAD
+#ifdef CY_HTTP_ENABLE_HEAD
         case 'H':
             if (
                 cyNext(buffer, end) == 'E' &&
@@ -266,7 +266,7 @@ static CyHttpRequestMethod cyParseHttpHeaderMethod(char** buffer, const char* en
             return CY_HTTP_REQUEST_METHOD_INVALID;
 #endif
 
-#ifdef CY_DETECT_HTTP_REQUEST_METHOD_CONNECT
+#ifdef CY_HTTP_ENABLE_CONNECT
         case 'C':
             if (
                 cyNext(buffer, end) == 'O' &&
@@ -280,7 +280,7 @@ static CyHttpRequestMethod cyParseHttpHeaderMethod(char** buffer, const char* en
             return CY_HTTP_REQUEST_METHOD_INVALID;
 #endif
 
-#ifdef CY_DETECT_HTTP_REQUEST_METHOD_OPTIONS
+#ifdef CY_HTTP_ENABLE_OPTIONS
         case 'O':
             if (
                 cyNext(buffer, end) == 'P' &&
@@ -294,7 +294,7 @@ static CyHttpRequestMethod cyParseHttpHeaderMethod(char** buffer, const char* en
             return CY_HTTP_REQUEST_METHOD_INVALID;
 #endif
 
-#ifdef CY_DETECT_HTTP_REQUEST_METHOD_TRACE
+#ifdef CY_HTTP_ENABLE_TRACE
         case 'T':
             if (
                 cyNext(buffer, end) == 'R' &&
