@@ -24,35 +24,6 @@ typedef enum CyHttpLineResult {
     CY_HTTP_LINE_INVALID
 } CyHttpLineResult;
 
-static bool cyHttpIsTokenChar(const char c) {
-    if ((c >= 'a' && c <= 'z') ||
-        (c >= 'A' && c <= 'Z') ||
-        (c >= '0' && c <= '9'))
-        return true;
-
-    switch (c) {
-        case '!':
-        case '#':
-        case '$':
-        case '%':
-        case '&':
-        case '\'':
-        case '*':
-        case '+':
-        case '-':
-        case '.':
-        case '^':
-        case '_':
-        case '`':
-        case '|':
-        case '~':
-            return true;
-
-        default:
-            return false;
-    }
-}
-
 static CyHttpRequestMethod cyHttpGetMethod(const CyString method) {
 #define CY_HTTP_MATCH_METHOD(name, value) \
         if (method.length == sizeof(name) - 1 && \

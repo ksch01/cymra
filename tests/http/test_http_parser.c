@@ -5,33 +5,12 @@
  */
 
 #include "http/cy_http_parser.h"
+#include "test.h"
 
 #include <stdio.h>
 #include <string.h>
 
 #define TEST_BUFFER_SIZE CY_HTTP_BUFFER_SIZE
-
-static int testsRun = 0;
-static int testsFailed = 0;
-
-#define CHECK(condition)                                      \
-    do {                                                      \
-        if (!(condition)) {                                   \
-            printf("    FAILED: %s (line %d)\n",              \
-                   #condition, __LINE__);                     \
-            return false;                                     \
-        }                                                     \
-    } while (0)
-
-#define TEST(name)                                            \
-    do {                                                      \
-        ++testsRun;                                           \
-        printf("[TEST] %s\n", #name);                         \
-        if (test_##name())                                    \
-            printf("    PASSED\n");                           \
-        else                                                  \
-            ++testsFailed;                                    \
-    } while (0)
 
 static CyHttpParseResult parse(
     CyHttpParser* parser,
@@ -358,7 +337,7 @@ int main()
     TEST(invalid_line_ending);
     TEST(http_methods);
 
-    printf("\nTests: %d, Failed: %d\n", testsRun, testsFailed);
+    printTestResults();
 
     return testsFailed == 0 ? 0 : 1;
 }

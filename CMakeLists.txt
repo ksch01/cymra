@@ -72,6 +72,19 @@ target_include_directories(
 cymra_http_parser_tests PRIVATE
     ${CMAKE_SOURCE_DIR}/src
     ${CMAKE_SOURCE_DIR}/include
+    ${CMAKE_SOURCE_DIR}/tests
+)
+
+add_executable(cymra_http_response_tests
+        tests/http/test_http_response.c
+        src/http/cy_http_response.c
+)
+
+target_include_directories(
+        cymra_http_response_tests PRIVATE
+        ${CMAKE_SOURCE_DIR}/src
+        ${CMAKE_SOURCE_DIR}/include
+        ${CMAKE_SOURCE_DIR}/tests
 )
 
 if(WIN32)

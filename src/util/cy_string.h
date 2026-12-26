@@ -13,6 +13,8 @@ typedef struct CyString {
     size_t length;
 } CyString;
 
+#define CY_STRING(value) ((CyString){.data = value, .length = sizeof(value) - 1})
+
 static bool cyHttpViewEqualsIgnoreCase(
     const CyString view,
     const char* value

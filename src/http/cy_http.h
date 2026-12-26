@@ -71,3 +71,45 @@ typedef struct CyHttpRequest {
 
     CyString body;
 } CyHttpRequest;
+
+#ifndef CY_HTTP_MAX_RESPONSE_HEADERS
+#define CY_HTTP_MAX_RESPONSE_HEADERS 16
+#endif
+
+typedef struct CyHttpResponse {
+    unsigned int statusCode;
+
+    CyHttpHeader headers[CY_HTTP_MAX_RESPONSE_HEADERS];
+    size_t headerCount;
+
+    CyString body;
+} CyHttpResponse;
+
+static bool cyHttpIsTokenChar(const char c) {
+    if ((c >= 'a' && c <= 'z') ||
+        (c >= 'A' && c <= 'Z') ||
+        (c >= '0' && c <= '9'))
+        return true;
+
+    switch (c) {
+        case '!':
+        case '#':
+        case '$':
+        case '%':
+        case '&':
+        case '\'':
+        case '*':
+        case '+':
+        case '-':
+        case '.':
+        case '^':
+        case '_':
+        case '`':
+        case '|':
+        case '~':
+            return true;
+
+        default:
+            return false;
+    }
+}
