@@ -121,39 +121,87 @@ static bool cyHttpWrite(
     return true;
 }
 
+static const char* cyHttpGetReasonPhrase(const unsigned int statusCode) {
+    switch (statusCode) {
+        case 100: return "Continue";
+        case 101: return "Switching Protocols";
+        case 200: return "OK";
+        case 201: return "Created";
+        case 202: return "Accepted";
+        case 204: return "No Content";
+        case 205: return "Reset Content";
+        case 206: return "Partial Content";
+        case 301: return "Moved Permanently";
+        case 302: return "Found";
+        case 304: return "Not Modified";
+        case 307: return "Temporary Redirect";
+        case 308: return "Permanent Redirect";
+        case 400: return "Bad Request";
+        case 401: return "Unauthorized";
+        case 403: return "Forbidden";
+        case 404: return "Not Found";
+        case 405: return "Method Not Allowed";
+        case 406: return "Not Acceptable";
+        case 408: return "Request Timeout";
+        case 409: return "Conflict";
+        case 410: return "Gone";
+        case 413: return "Content Too Large";
+        case 415: return "Unsupported Media Type";
+        case 418: return "I'm a Teapot";
+        case 422: return "Unprocessable Content";
+        case 429: return "Too Many Requests";
+        case 500: return "Internal Server Error";
+        case 501: return "Not Implemented";
+        case 502: return "Bad Gateway";
+        case 503: return "Service Unavailable";
+        case 504: return "Gateway Timeout";
+        default:  return "Unknown";
+    }
+}
+
+static bool cyHttpStatusForbidsContent(const unsigned int statusCode) {
+    return (statusCode >= 100 && statusCode < 200) ||
+           statusCode == 204 ||
+           statusCode == 205 ||
+           statusCode == 304;
+}
+
 CyHttpSerializeResult cyHttpSerializeResponse(
     const CyHttpResponse* response,
+    const CyHttpRequestMethod requestMethod,
     char* buffer,
     const size_t bufferCapacity,
     size_t* bytesWritten
 ) {
-    if (bytesWritten != NULL)
-        *bytesWritten = 0;
-
-    if (response == NULL || buffer == NULL || bytesWritten == NULL)
-        return CY_HTTP_SERIALIZE_ERROR_INVALID_ARGUMENT;
+    *bytesWritten = 0;
 
     if (response->statusCode < 100 || response->statusCode > 599 ||
-        response->headerCount > CY_HTTP_MAX_RESPONSE_HEADERS ||
-        (response->body.length > 0 && response->body.data == NULL))
+        response->headerCount > CY_HTTP_MAX_RESPONSE_HEADERS)
         return CY_HTTP_SERIALIZE_ERROR_INVALID_RESPONSE;
 
-    /*
-     * Content-Length is generated automatically.
-     * User-provided Content-Length is rejected for now.
-     */
     if (cyHttpResponseHasHeader(response, "Content-Length"))
         return CY_HTTP_SERIALIZE_ERROR_INVALID_RESPONSE;
 
+    const bool headRequest = requestMethod == CY_HTTP_METHOD_HEAD;
+    const bool contentForbidden =
+        cyHttpStatusForbidsContent(response->statusCode);
+
+    if (contentForbidden && response->body.length > 0 &&
+        response->statusCode != 304)
+        return CY_HTTP_SERIALIZE_ERROR_INVALID_RESPONSE;
+
+    const bool sendBody = !headRequest && !contentForbidden;
+
     size_t position = 0;
 
-    char statusLine[64];
+    char statusLine[128];
 
     const int statusLength = snprintf(
         statusLine,
         sizeof(statusLine),
-        "HTTP/1.1 %u\r\n",
-        response->statusCode
+        "HTTP/1.1 %u %s\r\n",
+        response->statusCode,
+        cyHttpGetReasonPhrase(response->statusCode)
     );
 
     if (statusLength < 0 ||
@@ -161,16 +209,10 @@ CyHttpSerializeResult cyHttpSerializeResponse(
         return CY_HTTP_SERIALIZE_ERROR_INVALID_RESPONSE;
 
     if (!cyHttpWrite(
-            buffer,
-            bufferCapacity,
-            &position,
-            statusLine,
-            (size_t)statusLength))
+            buffer, bufferCapacity, &position,
+            statusLine, (size_t)statusLength))
         return CY_HTTP_SERIALIZE_ERROR_BUFFER_TOO_SMALL;
 
-    /*
-     * Serialize response headers.
-     */
     for (size_t i = 0; i < response->headerCount; ++i) {
         const CyHttpHeader* header = &response->headers[i];
 
@@ -178,65 +220,44 @@ CyHttpSerializeResult cyHttpSerializeResponse(
             !cyHttpValidateHeaderValue(header->value))
             return CY_HTTP_SERIALIZE_ERROR_INVALID_RESPONSE;
 
-        if (!cyHttpWrite(
-                buffer, bufferCapacity, &position,
-                header->name.data, header->name.length) ||
-            !cyHttpWrite(
-                buffer, bufferCapacity, &position,
-                ": ", 2) ||
-            !cyHttpWrite(
-                buffer, bufferCapacity, &position,
-                header->value.data, header->value.length) ||
-            !cyHttpWrite(
-                buffer, bufferCapacity, &position,
-                "\r\n", 2))
+        if (!cyHttpWrite(buffer, bufferCapacity, &position,
+                         header->name.data, header->name.length) ||
+            !cyHttpWrite(buffer, bufferCapacity, &position, ": ", 2) ||
+            !cyHttpWrite(buffer, bufferCapacity, &position,
+                         header->value.data, header->value.length) ||
+            !cyHttpWrite(buffer, bufferCapacity, &position, "\r\n", 2))
             return CY_HTTP_SERIALIZE_ERROR_BUFFER_TOO_SMALL;
     }
 
-    /*
-     * Automatically generated Content-Length.
-     */
-    char contentLength[32];
+    if (response->statusCode != 204 &&
+        !(response->statusCode >= 100 && response->statusCode < 200)) {
 
-    const int contentLengthSize = snprintf(
-        contentLength,
-        sizeof(contentLength),
-        "Content-Length: %zu\r\n",
-        response->body.length
-    );
+        const size_t contentLength =
+            response->statusCode == 205 ? 0 : response->body.length;
 
-    if (contentLengthSize < 0 ||
-        (size_t)contentLengthSize >= sizeof(contentLength))
-        return CY_HTTP_SERIALIZE_ERROR_INVALID_RESPONSE;
+        char contentLengthHeader[32];
 
-    if (!cyHttpWrite(
-            buffer,
-            bufferCapacity,
-            &position,
-            contentLength,
-            (size_t)contentLengthSize))
+        const int length = snprintf(
+            contentLengthHeader,
+            sizeof(contentLengthHeader),
+            "Content-Length: %zu\r\n",
+            contentLength
+        );
+
+        if (length < 0 || (size_t)length >= sizeof(contentLengthHeader))
+            return CY_HTTP_SERIALIZE_ERROR_INVALID_RESPONSE;
+
+        if (!cyHttpWrite(buffer, bufferCapacity, &position,
+                         contentLengthHeader, (size_t)length))
+            return CY_HTTP_SERIALIZE_ERROR_BUFFER_TOO_SMALL;
+    }
+
+    if (!cyHttpWrite(buffer, bufferCapacity, &position, "\r\n", 2))
         return CY_HTTP_SERIALIZE_ERROR_BUFFER_TOO_SMALL;
 
-    /*
-     * End of headers.
-     */
-    if (!cyHttpWrite(
-            buffer,
-            bufferCapacity,
-            &position,
-            "\r\n",
-            2))
-        return CY_HTTP_SERIALIZE_ERROR_BUFFER_TOO_SMALL;
-
-    /*
-     * Binary-safe body serialization.
-     */
-    if (!cyHttpWrite(
-            buffer,
-            bufferCapacity,
-            &position,
-            response->body.data,
-            response->body.length))
+    if (sendBody && !cyHttpWrite(
+            buffer, bufferCapacity, &position,
+            response->body.data, response->body.length))
         return CY_HTTP_SERIALIZE_ERROR_BUFFER_TOO_SMALL;
 
     *bytesWritten = position;

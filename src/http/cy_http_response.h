@@ -50,6 +50,7 @@ typedef enum CyHttpSerializeResult {
 
 CyHttpSerializeResult cyHttpSerializeResponse(
     const CyHttpResponse* response,
+    CyHttpRequestMethod requestMethod,
     char* buffer,
     size_t bufferCapacity,
     size_t* bytesWritten
