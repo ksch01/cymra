@@ -42,4 +42,5 @@ Cymra is an open-source project under active development. Its long-term goal is 
 
 ## License
 
-See the [LICENSE](LICENSE) file for licensing information.
+Cymra is licensed under the MIT License.
+See the [LICENSE](LICENSE) file for details.

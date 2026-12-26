@@ -1,6 +1,7 @@
 /*
- * Cymra Engine
- * Copyright (c) 2026
+ * MIT License
+ * Copyright (c) 2026 Kevin Schmidt
+ * SPDX-License-Identifier: MIT
  */
 
 #pragma once
